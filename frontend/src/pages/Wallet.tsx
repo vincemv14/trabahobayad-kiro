@@ -17,12 +17,6 @@ interface Transaction { id: string; taskTitle: string; gross: number; debtShare:
 export default function Wallet() {
   const debtorId = getDebtorId();
 
-  // Redirect if not registered
-  if (!debtorId) {
-    window.location.href = '/onboard';
-    return null;
-  }
-
   // === STATE ===
   const [totalEarned, setTotalEarned] = useState(0);
   const [totalDebtPaid, setTotalDebtPaid] = useState(0);
@@ -40,8 +34,14 @@ export default function Wallet() {
   const [withdrawResult, setWithdrawResult] = useState<'success' | null>(null);
   const [splitOpen, setSplitOpen] = useState(false);
 
+  // PTP lock + withdraw amount
+  const [ptpLocked, setPtpLocked] = useState(false);
+  const [ptpLockMsg, setPtpLockMsg] = useState('');
+  const [withdrawAmount, setWithdrawAmount] = useState('');
+
   // === FETCH ON MOUNT ===
   useEffect(() => {
+    if (!debtorId) return;
     fetch(`${API_BASE}/api/applications/state/${debtorId}`)
       .then(r => r.json())
       .then(data => {
@@ -57,6 +57,7 @@ export default function Wallet() {
 
   // === SOCKET.IO — THE KEY FIX ===
   useEffect(() => {
+    if (!debtorId) return;
     console.log('[Wallet] Connecting socket, will join room: debtor_' + debtorId);
     const socket = io(API_BASE, { transports: ['websocket', 'polling'] });
 
@@ -104,7 +105,13 @@ export default function Wallet() {
       }, ...prev]);
 
       // Toast
-      setToast(`Magaling! ₱${debtPaid} sa utang, ₱${debtorEarned} sa wallet mo. 🎉`);
+      setToast(`Magaling! ₱${debtPaid} sa utang, ₱${debtorEarned} sa wallet mo.`);
+    });
+
+    // Listen for withdrawal updates (from other tabs or real-time sync)
+    socket.on('withdrawal_update', (data) => {
+      console.log('[Wallet] withdrawal_update received:', data);
+      setWithdrawable(data.newWithdrawable ?? 0);
     });
 
     socket.on('disconnect', () => console.log('[Wallet] Socket disconnected'));
@@ -116,17 +123,47 @@ export default function Wallet() {
   // Toast dismiss
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 6000); return () => clearTimeout(t); } }, [toast]);
 
+  // Check PTP lock status
+  useEffect(() => {
+    if (!debtorId) return;
+    fetch(`${API_BASE}/api/ptp/${debtorId}/active`).then(r => r.json()).then(data => {
+      if (data.withdrawalLocked) {
+        setPtpLocked(true);
+        setPtpLockMsg(`Kumpletuhin muna ang PTP mo (₱${data.remaining?.toLocaleString('en-PH')} pa ang kulang) bago mag-withdraw.`);
+      } else {
+        setPtpLocked(false);
+      }
+    }).catch(() => {});
+  }, [debtorId, withdrawable]);
+
   // === HELPERS ===
   const formatPeso = (n: number) => `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const canWithdraw = withdrawable >= 100 && paymentMethod && accountNumber && accountName;
+
+  const canWithdraw = withdrawable >= 100 && paymentMethod && accountNumber && accountName && !ptpLocked && (Number(withdrawAmount) >= 100 || !withdrawAmount);
 
   const handleWithdraw = async () => {
-    if (!canWithdraw) return;
+    const amt = Number(withdrawAmount) || withdrawable;
+    if (amt < 100 || amt > withdrawable || ptpLocked) return;
     setWithdrawing(true);
+    setWithdrawResult(null);
     try {
-      const res = await fetch(`${API_BASE}/api/wallet/withdraw`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ debtorId, amount: withdrawable }) });
+      const res = await fetch(`${API_BASE}/api/wallet/withdraw`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ debtorId, amount: amt }) });
       const data = await res.json();
-      if (data.success) { setWithdrawable(data.newBalance); setWithdrawResult('success'); }
+      if (data.error === 'ptp_not_met') {
+        setPtpLocked(true);
+        setPtpLockMsg(data.message);
+        setToast(data.message);
+      } else if (data.success) {
+        // Update withdrawable balance to the new value from backend
+        setWithdrawable(data.newBalance);
+        setWithdrawResult('success');
+        // Clear ALL form fields after successful withdrawal
+        setWithdrawAmount('');
+        setPaymentMethod('');
+        setAccountNumber('');
+        setAccountName('');
+        setToast(`Matagumpay! ₱${amt.toLocaleString('en-PH')} na-withdraw sa iyong account.`);
+      }
     } catch { /* */ }
     setWithdrawing(false);
   };
@@ -138,6 +175,12 @@ export default function Wallet() {
       setToast(`Na-update ang iyong split sa ${Math.round(r*100)}/${Math.round((1-r)*100)}. Magiging epekto ito sa susunod na kita mo.`);
     } catch {}
   };
+
+  // Redirect if not registered (AFTER all hooks to respect React rules)
+  if (!debtorId) {
+    window.location.href = '/onboard';
+    return null;
+  }
 
   // === LOADING ===
   if (loading) return <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center"><Loader2 className="animate-spin text-[#1B4F8A]" size={32} /></div>;
@@ -166,7 +209,7 @@ export default function Wallet() {
           <div className="w-10 h-10 bg-[#1D9E75]/10 rounded-xl flex items-center justify-center"><TrendingDown size={20} className="text-[#1D9E75]" /></div>
           <div>
             <p className="text-xs text-gray-500">Napunta sa Utang ({Math.round(splitRatio * 100)}%)</p>
-            <p className={`text-base font-bold transition-all ${(totalEarned > 0) ? 'text-[#1D9E75]' : 'text-gray-300'}`}>{formatPeso(totalEarned > 0 ? totalEarned * splitRatio : 0)}</p>
+            <p className={`text-base font-bold transition-all ${totalDebtPaid > 0 ? 'text-[#1D9E75]' : 'text-gray-300'}`}>{formatPeso(totalDebtPaid)}</p>
           </div>
         </div>
 
@@ -175,7 +218,7 @@ export default function Wallet() {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs text-[#E8A020] font-medium">Pwedeng I-withdraw ({Math.round((1 - splitRatio) * 100)}%)</p>
-              <p className={`text-2xl font-extrabold transition-all ${(totalEarned > 0 || withdrawable > 0) ? 'text-[#E8A020]' : 'text-gray-300'}`}>{formatPeso(totalEarned > 0 ? totalEarned * (1 - splitRatio) : withdrawable)}</p>
+              <p className={`text-2xl font-extrabold transition-all ${withdrawable > 0 ? 'text-[#E8A020]' : 'text-gray-300'}`}>{formatPeso(withdrawable)}</p>
             </div>
             <ArrowDownCircle size={24} className="text-[#E8A020]" />
           </div>
@@ -195,9 +238,19 @@ export default function Wallet() {
         </div>
         <div className="bg-white rounded-xl shadow-sm p-4 space-y-3">
           <select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)} className="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm min-h-[44px]"><option value="">Piliin ang paraan</option>{PAYMENT_METHODS.map(m => <option key={m} value={m}>{m}</option>)}</select>
+          <div>
+            <label className="text-xs font-medium text-gray-600 mb-1 block">Magkano ang i-withdraw? (₱)</label>
+            <input type="number" min={100} max={withdrawable} value={withdrawAmount} onChange={e => setWithdrawAmount(e.target.value)} placeholder={`Max: ₱${withdrawable.toLocaleString('en-PH')}`} className="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm min-h-[44px]" />
+            {Number(withdrawAmount) > withdrawable && <p className="text-[10px] text-red-500 mt-1">Hindi pwedeng lumampas sa balance</p>}
+          </div>
           <input type="tel" placeholder="Account number" value={accountNumber} onChange={e => setAccountNumber(e.target.value.replace(/\D/g,''))} className="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm min-h-[44px]" />
           <input type="text" placeholder="Pangalan sa account" value={accountName} onChange={e => setAccountName(e.target.value)} className="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm min-h-[44px]" />
-          <button onClick={handleWithdraw} disabled={!canWithdraw || withdrawing} className={`w-full flex items-center justify-center gap-2 py-3.5 rounded-xl font-semibold text-sm min-h-[48px] ${canWithdraw ? 'bg-[#1B4F8A] text-white' : 'bg-gray-200 text-gray-400 cursor-not-allowed'}`}>{withdrawing ? <Loader2 size={16} className="animate-spin" /> : <ArrowDownCircle size={16} />} I-Withdraw</button>
+          {ptpLocked && (
+            <div className="bg-red-50 border border-red-200 rounded-xl p-3">
+              <p className="text-[11px] text-red-600 font-medium">{ptpLockMsg}</p>
+            </div>
+          )}
+          <button onClick={handleWithdraw} disabled={!canWithdraw || withdrawing || ptpLocked} className={`w-full flex items-center justify-center gap-2 py-3.5 rounded-xl font-semibold text-sm min-h-[48px] ${(canWithdraw && !ptpLocked) ? 'bg-[#1B4F8A] text-white' : 'bg-gray-200 text-gray-400 cursor-not-allowed'}`}>{withdrawing ? <Loader2 size={16} className="animate-spin" /> : <ArrowDownCircle size={16} />} {ptpLocked ? 'Naka-lock — PTP muna' : 'I-Withdraw'}</button>
           {withdrawResult === 'success' && <div className="flex items-center gap-2 text-[#1D9E75] text-xs font-medium bg-[#1D9E75]/10 p-3 rounded-xl"><CheckCircle size={14} /> Matagumpay!</div>}
         </div>
 

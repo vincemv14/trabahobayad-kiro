@@ -9,7 +9,7 @@ const SKILL_TAGS = ['Data Entry', 'Customer Service', 'Transcription', 'Social M
 interface ProfileData {
   id: string; fullName: string; phone: string; email: string; province: string;
   debtAmount: number; currentBalance: number; withdrawableBalance: number;
-  totalGrossEarned: number; totalPaidToDebt: number; splitRatio: number;
+  totalGrossEarned: number; totalPaidToDebt: number; totalWithdrawn: number; splitRatio: number;
   skills: string[]; customSkills: string[]; hoursPerDay: number; deviceType: string;
   bankName: string; gcashNumber: string; status: string;
   holidayActive: boolean; holidayDays: number; createdAt: string;
@@ -116,7 +116,8 @@ export default function Profile() {
             <StatBox label="Orihinal na Utang" value={formatPeso(profile.debtAmount)} />
             <StatBox label="Kasalukuyang Balanse" value={formatPeso(profile.currentBalance)} />
             <StatBox label="Kabuuang Nabayaran" value={formatPeso(totalPaid)} highlight />
-            <div className="bg-[#F8FAFC] rounded-xl p-3">
+            <StatBox label="Na-withdraw" value={formatPeso(profile.totalWithdrawn || 0)} />
+            <div className="bg-[#F8FAFC] rounded-xl p-3 col-span-2">
               <p className="text-[10px] text-gray-500 mb-1">Porsyento ng Natapat</p>
               <p className="text-sm font-bold text-gray-800">{percentCleared}%</p>
               <div className="w-full h-1.5 bg-gray-200 rounded-full mt-1.5 overflow-hidden">

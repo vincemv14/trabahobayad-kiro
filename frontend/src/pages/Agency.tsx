@@ -40,18 +40,20 @@ export default function Agency() {
   const fmt = (n: number) => `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] font-inter">
-      <header className="bg-white border-b border-gray-200 px-6 py-4">
-        <h1 className="text-xl font-bold text-[#1B4F8A]">Agency Dashboard</h1>
+    <div className="min-h-screen bg-[#F8FAFC] font-inter overflow-x-hidden">
+      <header className="bg-white border-b border-gray-200 px-4 lg:px-6 py-4">
+        <h1 className="text-lg lg:text-xl font-bold text-[#1B4F8A]">Agency Dashboard</h1>
         <p className="text-xs text-gray-500">Real-time portfolio monitoring</p>
       </header>
-      <nav className="bg-white border-b border-gray-200 px-6 flex gap-1">
+      <nav className="bg-white border-b border-gray-200 px-4 lg:px-6 overflow-x-auto scrollbar-hide">
+        <div className="flex gap-1 min-w-max">
         {([['portfolio','Portfolio'],['debtors','Debtors'],['earnings','Earnings'],['ob','OB'],['ptp','PTP'],['notifications','Notif']] as [Tab,string][]).map(([k,l]) => (
-          <button key={k} onClick={() => setTab(k)} className={`px-4 py-3 text-sm font-medium border-b-2 ${tab === k ? 'border-[#1B4F8A] text-[#1B4F8A]' : 'border-transparent text-gray-500'}`}>{l}</button>
+          <button key={k} onClick={() => setTab(k)} className={`px-3 lg:px-4 py-3 text-xs lg:text-sm font-medium border-b-2 whitespace-nowrap ${tab === k ? 'border-[#1B4F8A] text-[#1B4F8A]' : 'border-transparent text-gray-500'}`}>{l}</button>
         ))}
+        </div>
       </nav>
 
-      <main className="p-6 max-w-5xl mx-auto">
+      <main className="p-4 lg:p-6 max-w-5xl mx-auto overflow-x-hidden">
         {tab === 'portfolio' && (
           <div className="space-y-6">
             {!portfolio || portfolio.totalAccounts === 0 ? (
@@ -80,7 +82,7 @@ export default function Agency() {
 
         {tab === 'debtors' && (
           agencyDebtors.length === 0 ? <Empty msg="Wala pang nakarehistrong debtor." /> : (
-            <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+            <div className="bg-white rounded-2xl border border-gray-200 overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-gray-50"><tr>
                   <th className="text-left px-4 py-3 font-medium text-gray-500">Name</th>
@@ -111,7 +113,7 @@ export default function Agency() {
           transactions.length === 0 ? <Empty msg="Wala pang transaksyon. Mag-approve ng task para makita ang earnings log." /> : (
             <div className="space-y-4">
               <div className="flex justify-end"><button className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1B4F8A] bg-[#1B4F8A]/5 rounded-lg"><Download size={12} /> Export CSV</button></div>
-              <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+              <div className="bg-white rounded-2xl border border-gray-200 overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50"><tr>
                     <th className="text-left px-4 py-3 font-medium text-gray-500">Date</th>
@@ -220,7 +222,7 @@ function OBMonitoringTab({ debtors }: { debtors: DebtorRow[] }) {
       {debtors.length === 0 ? (
         <Empty msg="Wala pang debtors na may payment arrangement." />
       ) : (
-        <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+        <div className="bg-white rounded-2xl border border-gray-200 overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-50">
               <tr>
@@ -406,7 +408,7 @@ function AgencyNotificationCenter({ debtors }: { debtors: DebtorRow[] }) {
       </div>
 
       {/* Sent Log */}
-      <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+      <div className="bg-white rounded-2xl border border-gray-200 overflow-x-auto">
         <div className="px-6 py-4 border-b border-gray-100">
           <h3 className="text-sm font-bold text-gray-700">Notification Log</h3>
         </div>
@@ -449,8 +451,33 @@ function PTPManagementTab({ debtors: debtorList }: { debtors: DebtorRow[] }) {
   const [formChannel, setFormChannel] = useState('call');
   const [formNotes, setFormNotes] = useState('');
 
-  useEffect(() => {
+  const fetchPtps = () => {
     fetch(`${API_BASE}/api/ptp/all`).then(r => r.json()).then(d => setPtps(d.ptpRecords || [])).catch(() => {});
+  };
+
+  useEffect(() => { fetchPtps(); }, []);
+
+  // Listen for real-time PTP updates from debtor commits
+  useEffect(() => {
+    const socket = io(API_BASE);
+    socket.on('connect', () => { socket.emit('join:agency'); });
+    socket.on('agency_update', (data: { type: string; debtorName?: string; promiseAmount?: number; promiseDate?: string; channel?: string; notes?: string }) => {
+      if (data.type === 'new_ptp') {
+        // Add new PTP to the top of the list immediately
+        setPtps(prev => [{
+          id: `ptp-live-${Date.now()}`,
+          debtorId: '',
+          debtorName: data.debtorName || 'Debtor',
+          promiseDate: data.promiseDate || '',
+          promiseAmount: data.promiseAmount || 0,
+          actualPaid: 0,
+          status: 'pending',
+          channel: data.channel || 'app',
+          notes: data.notes || '',
+        }, ...prev]);
+      }
+    });
+    return () => { socket.disconnect(); };
   }, []);
 
   const handleLogPtp = async () => {
@@ -461,7 +488,7 @@ function PTPManagementTab({ debtors: debtorList }: { debtors: DebtorRow[] }) {
     });
     setShowForm(false); setFormDebtor(''); setFormDate(''); setFormAmount(''); setFormNotes('');
     // Refresh
-    fetch(`${API_BASE}/api/ptp/all`).then(r => r.json()).then(d => setPtps(d.ptpRecords || [])).catch(() => {});
+    fetchPtps();
   };
 
   const brokenCount = ptps.filter(p => p.status === 'broken').length;
@@ -495,7 +522,7 @@ function PTPManagementTab({ debtors: debtorList }: { debtors: DebtorRow[] }) {
       {ptps.length === 0 ? (
         <Empty msg="Wala pang PTP records. Log a new promise." />
       ) : (
-        <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+        <div className="bg-white rounded-2xl border border-gray-200 overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-50"><tr>
               <th className="text-left px-4 py-2 text-xs font-medium text-gray-500">Debtor</th>

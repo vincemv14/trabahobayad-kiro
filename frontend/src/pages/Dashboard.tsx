@@ -53,6 +53,7 @@ export default function Dashboard() {
       setCurrentBalance(bal);
       setTotalEarned(data.totalGrossEarned || 0);
       setTotalPaid(data.totalPaidToDebt || 0);
+      setTotalWithdrawn(data.totalWithdrawn || 0);
       setWithdrawable(data.withdrawableBalance || 0);
       setSplitRatio(data.splitRatio || 0.7);
       setHolidayActive(data.holidayActive || false);
@@ -114,6 +115,13 @@ export default function Dashboard() {
 
       // Re-fetch to confirm
       setTimeout(() => fetchDashboard(), 1000);
+    });
+
+    // Listen for withdrawal events to update "Withdrawn" metric in real-time
+    socket.on('withdrawal_update', (data: { newWithdrawable: number; totalWithdrawn: number; amountWithdrawn: number }) => {
+      console.log('[Dashboard] withdrawal_update received:', data);
+      setWithdrawable(data.newWithdrawable ?? 0);
+      setTotalWithdrawn(data.totalWithdrawn ?? 0);
     });
 
     return () => { socket.disconnect(); };
@@ -329,7 +337,8 @@ function MonthlyPaymentCard({ debtorId }: { debtorId: string }) {
 }
 
 // =============================================================================
-// Promise to Pay Commit Button + Modal
+// PTP (Promise to Pay) — Required Commitment Card + Modal
+// Shows existing PTP as reference, allows new commitment
 // =============================================================================
 function PtpCommitButton({ debtorId }: { debtorId: string }) {
   const [showModal, setShowModal] = useState(false);
@@ -338,6 +347,28 @@ function PtpCommitButton({ debtorId }: { debtorId: string }) {
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [activePtp, setActivePtp] = useState<{ promiseDate: string; promiseAmount: number; status: string; notes: string } | null>(null);
+
+  const [ptpProgress, setPtpProgress] = useState(0);
+  const [ptpRemaining, setPtpRemaining] = useState(0);
+
+  // Fetch existing active PTP on mount — use the /active endpoint for progress data
+  useEffect(() => {
+    if (!debtorId) return;
+    fetch(`${API_BASE}/api/ptp/${debtorId}/active`)
+      .then(r => r.json())
+      .then(data => {
+        if (data.activePtp) {
+          setActivePtp(data.activePtp);
+          setPtpProgress(data.progress || 0);
+          setPtpRemaining(data.remaining || 0);
+        } else if (data.lastKeptPtp) {
+          setActivePtp({ ...data.lastKeptPtp, status: 'kept' });
+          setPtpProgress(100);
+          setPtpRemaining(0);
+        }
+      }).catch(() => {});
+  }, [debtorId, success]);
 
   const handleSubmit = async () => {
     if (!promiseDate || !promiseAmount) return;
@@ -348,17 +379,81 @@ function PtpCommitButton({ debtorId }: { debtorId: string }) {
         body: JSON.stringify({ debtorId, promiseDate, promiseAmount: Number(promiseAmount), channel: 'app', notes: note }),
       });
       setSuccess(true);
+      setActivePtp({ promiseDate, promiseAmount: Number(promiseAmount), status: 'pending', notes: note });
       setTimeout(() => { setShowModal(false); setSuccess(false); setPromiseDate(''); setPromiseAmount(''); setNote(''); }, 2000);
     } catch {}
     setSubmitting(false);
   };
 
+  const formatPeso = (n: number) => `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+
+  // Calculate days until due for active PTP
+  const daysUntilDue = activePtp ? Math.ceil((new Date(activePtp.promiseDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24)) : 0;
+  const isOverdue = daysUntilDue < 0;
+  const isUrgent = daysUntilDue <= 5 && daysUntilDue >= 0;
+
   return (
     <>
-      <button onClick={() => setShowModal(true)} className="w-full py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium text-gray-600 hover:bg-gray-100 transition-colors flex items-center justify-center gap-1.5 min-h-[40px]">
-        <Target size={14} className="text-[#1B4F8A]" /> Mag-commit sa Bayad
-      </button>
+      {/* Active PTP Reference Card */}
+      {activePtp && (
+        <div className={`bg-white rounded-xl shadow-sm p-4 border-l-4 ${activePtp.status === 'kept' ? 'border-l-[#1D9E75]' : isOverdue ? 'border-l-red-500' : isUrgent ? 'border-l-[#E8A020]' : 'border-l-[#1B4F8A]'}`}>
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-[13px] font-semibold text-gray-700">PTP Monitoring</p>
+            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${activePtp.status === 'kept' ? 'bg-[#1D9E75]/10 text-[#1D9E75]' : isOverdue ? 'bg-red-50 text-red-600' : isUrgent ? 'bg-[#E8A020]/10 text-[#E8A020]' : 'bg-[#1B4F8A]/10 text-[#1B4F8A]'}`}>
+              {activePtp.status === 'kept' ? 'Natupad ✓' : isOverdue ? 'Overdue' : `${daysUntilDue} araw bago due`}
+            </span>
+          </div>
 
+          {/* Progress bar */}
+          <div className="w-full h-2.5 bg-gray-100 rounded-full overflow-hidden mb-2">
+            <div className={`h-full rounded-full transition-all duration-500 ${ptpProgress >= 100 ? 'bg-[#1D9E75]' : ptpProgress >= 50 ? 'bg-[#1B4F8A]' : 'bg-[#E8A020]'}`} style={{ width: `${Math.min(100, ptpProgress)}%` }} />
+          </div>
+
+          <div className="flex items-center justify-between mb-2">
+            <div>
+              <p className="text-xs text-gray-500">Nabayad na</p>
+              <p className="text-base font-extrabold text-[#1D9E75]">{formatPeso((activePtp as any).actualPaid || 0)}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-gray-500">Target PTP</p>
+              <p className="text-base font-extrabold text-[#1B4F8A]">{formatPeso(activePtp.promiseAmount)}</p>
+            </div>
+          </div>
+
+          <p className="text-[10px] text-gray-600 mb-1">{ptpProgress}% ng PTP ang nabayad na</p>
+
+          {ptpRemaining > 0 && activePtp.status !== 'kept' && (
+            <p className="text-[10px] text-[#E8A020] font-medium">₱{ptpRemaining.toLocaleString('en-PH')} pa ang kulang. Kumita pa sa gig para maabot!</p>
+          )}
+
+          {activePtp.status === 'kept' && (
+            <div className="bg-[#1D9E75]/10 rounded-lg p-2 mt-2">
+              <p className="text-[10px] text-[#1D9E75] font-semibold">Natupad mo na ang PTP mo! Pwede ka nang mag-withdraw sa wallet. 🎉</p>
+            </div>
+          )}
+
+          {activePtp.notes && <p className="text-[10px] text-gray-400 mt-1 italic">Plano: {activePtp.notes}</p>}
+          <p className="text-[10px] text-gray-400 mt-1">Due: {new Date(activePtp.promiseDate).toLocaleDateString('fil-PH', { month: 'short', day: 'numeric', year: 'numeric' })}</p>
+        </div>
+      )}
+
+      {/* Commit Button — if no active PTP, this is the primary CTA */}
+      {!activePtp && (
+        <div className="bg-[#1B4F8A]/5 border border-[#1B4F8A]/20 rounded-xl p-4 text-center">
+          <p className="text-xs text-[#1B4F8A] font-medium mb-2">Kailangan mong mag-commit sa isang payment date</p>
+          <button onClick={() => setShowModal(true)} className="px-5 py-2.5 bg-[#1B4F8A] text-white text-sm font-semibold rounded-xl min-h-[40px]">
+            <Target size={14} className="inline mr-1.5" />I-set ang Aking PTP
+          </button>
+        </div>
+      )}
+
+      {activePtp && (
+        <button onClick={() => setShowModal(true)} className="w-full py-2 text-xs text-[#1B4F8A] font-medium hover:bg-[#1B4F8A]/5 rounded-xl transition-colors min-h-[36px]">
+          Mag-update ng Pangako →
+        </button>
+      )}
+
+      {/* Modal */}
       {showModal && (
         <>
           <div className="fixed inset-0 bg-black/40 z-[60]" onClick={() => setShowModal(false)} />
@@ -367,29 +462,29 @@ function PtpCommitButton({ debtorId }: { debtorId: string }) {
               {success ? (
                 <div className="text-center py-6">
                   <div className="w-12 h-12 bg-[#1D9E75]/10 rounded-full flex items-center justify-center mx-auto mb-3"><CheckCircle size={24} className="text-[#1D9E75]" /></div>
-                  <p className="text-sm font-bold text-gray-900">Naka-log na ang pangako mo!</p>
-                  <p className="text-xs text-gray-500 mt-1">Aabisuhan ka namin bago mag-due.</p>
+                  <p className="text-sm font-bold text-gray-900">Naka-log na ang PTP mo!</p>
+                  <p className="text-xs text-gray-500 mt-1">Aabisuhan ka sa 15, 10, 5, at 1 araw bago mag-due.</p>
                 </div>
               ) : (
                 <>
-                  <h2 className="text-base font-bold text-gray-900 mb-1">Mag-commit sa Bayad</h2>
-                  <p className="text-xs text-gray-500 mb-4">Itala ang iyong pangako — mas may accountability kapag nakasulat.</p>
+                  <h2 className="text-base font-bold text-gray-900 mb-1">Promise to Pay (PTP)</h2>
+                  <p className="text-xs text-gray-500 mb-4">I-commit ang iyong pangako — makikita ito ng agency at sa iyong dashboard bilang reference.</p>
                   <div className="space-y-3">
                     <div>
-                      <label className="text-xs font-medium text-gray-600 mb-1 block">Kailan mo babayaran?</label>
-                      <input type="date" value={promiseDate} onChange={e => setPromiseDate(e.target.value)} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm min-h-[44px]" />
+                      <label className="text-xs font-medium text-gray-600 mb-1 block">Kailan mo babayaran? *</label>
+                      <input type="date" value={promiseDate} onChange={e => setPromiseDate(e.target.value)} min={new Date().toISOString().slice(0, 10)} className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm min-h-[44px]" />
                     </div>
                     <div>
-                      <label className="text-xs font-medium text-gray-600 mb-1 block">Magkano ang babayaran mo? (₱)</label>
+                      <label className="text-xs font-medium text-gray-600 mb-1 block">Magkano ang babayaran mo? (₱) *</label>
                       <input type="number" value={promiseAmount} onChange={e => setPromiseAmount(e.target.value)} placeholder="2500" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm min-h-[44px]" />
                     </div>
                     <div>
-                      <label className="text-xs font-medium text-gray-600 mb-1 block">Anong gagawin mo para makabayad? (opsyonal)</label>
-                      <input type="text" value={note} onChange={e => setNote(e.target.value)} placeholder="Halimbawa: Kukumpleto ng 3 gig task" className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm min-h-[44px]" />
+                      <label className="text-xs font-medium text-gray-600 mb-1 block">Plano mo para makabayad (required)</label>
+                      <input type="text" value={note} onChange={e => setNote(e.target.value)} placeholder="Halimbawa: Kukumpleto ng 3 gig tasks" required className="w-full px-4 py-2.5 rounded-xl border border-gray-200 text-sm min-h-[44px]" />
                     </div>
                   </div>
-                  <button onClick={handleSubmit} disabled={submitting || !promiseDate || !promiseAmount} className="w-full mt-4 py-3 bg-[#1B4F8A] text-white font-semibold text-sm rounded-xl min-h-[44px] disabled:opacity-50">
-                    {submitting ? 'Isinasave...' : 'I-commit ang Aking Pangako'}
+                  <button onClick={handleSubmit} disabled={submitting || !promiseDate || !promiseAmount || !note} className="w-full mt-4 py-3 bg-[#1B4F8A] text-white font-semibold text-sm rounded-xl min-h-[44px] disabled:opacity-50">
+                    {submitting ? 'Isinasave...' : 'I-commit ang Aking PTP'}
                   </button>
                   <button onClick={() => setShowModal(false)} className="w-full py-2 text-gray-500 text-xs mt-2">Bumalik</button>
                 </>

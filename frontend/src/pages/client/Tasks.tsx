@@ -41,9 +41,9 @@ export default function Tasks() {
   const filtered = tab === 'all' ? MOCK_TASKS : MOCK_TASKS.filter((t) => t.status === tab);
 
   return (
-    <div className="flex min-h-screen bg-[#F8FAFC] font-inter">
+    <div className="lg:flex min-h-screen bg-[#F8FAFC] font-inter">
       <ClientSidebar />
-      <main className="flex-1 p-8">
+      <main className="flex-1 p-4 pt-16 lg:pt-8 lg:p-8 overflow-x-hidden">
         <div className="flex items-center justify-between mb-6">
           <h1 className="text-xl font-bold text-gray-900">Aking mga Task</h1>
           <button onClick={() => navigate('/client/post-task')} className="inline-flex items-center gap-2 px-4 py-2 bg-[#E8A020] text-white text-sm font-medium rounded-xl hover:bg-[#d4911c] transition-colors">
@@ -67,8 +67,8 @@ export default function Tasks() {
             <button onClick={() => navigate('/client/post-task')} className="px-5 py-2.5 bg-[#E8A020] text-white text-sm font-medium rounded-xl">Post Task</button>
           </div>
         ) : (
-          <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
-            <table className="w-full text-sm">
+          <div className="bg-white rounded-2xl border border-gray-200 overflow-x-auto">
+            <table className="w-full text-sm min-w-[700px]">
               <thead className="bg-gray-50">
                 <tr>
                   <th className="text-left px-4 py-3 font-medium text-gray-500">Task Title</th>

@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import type { Server } from 'socket.io';
 import multer from 'multer';
 import path from 'path';
-import { applications, debtors, splitTransactions, gigListings, nextAppId, nextTxId, createNotification } from '../store.js';
+import { applications, debtors, splitTransactions, gigListings, nextAppId, nextTxId, createNotification, workerRatings, nextRatingId, getDebtorAverageRating } from '../store.js';
 import { updateMonthlyProgressAfterPayment } from './ptp.routes.js';
 
 // File upload config
@@ -284,6 +284,51 @@ router.post('/client/:id/approve', (req: Request, res: Response) => {
   io.to('client_all').emit('application_status_changed', { id: app.id, status: 'completed' });
 
   return res.json({ success: true, application: app, split: { grossAmount, debtShare, debtorShare, splitRatio }, debtor });
+});
+
+// =============================================================================
+// RATING SYSTEM — Client rates debtor after payment
+// =============================================================================
+router.post('/rate/:applicationId', (req: Request, res: Response) => {
+  const { applicationId } = req.params;
+  const { qualityScore, timelinessScore, communicationScore, feedback, clientId } = req.body;
+
+  const app = applications.find(a => a.id === applicationId);
+  if (!app) return res.status(404).json({ error: 'Application not found' });
+  if (app.status !== 'completed') return res.status(400).json({ error: 'Can only rate completed tasks' });
+
+  // Check if already rated
+  const existing = workerRatings.find(r => r.applicationId === applicationId);
+  if (existing) return res.status(409).json({ error: 'Already rated' });
+
+  const quality = Math.max(1, Math.min(5, Number(qualityScore) || 3));
+  const timeliness = Math.max(1, Math.min(5, Number(timelinessScore) || 3));
+  const communication = Math.max(1, Math.min(5, Number(communicationScore) || 3));
+  const overall = Math.round(((quality + timeliness + communication) / 3) * 10) / 10;
+
+  const rating = {
+    id: nextRatingId(), debtorId: app.debtorId, clientId: clientId || 'demo-client',
+    applicationId, taskTitle: app.taskTitle,
+    qualityScore: quality, timelinessScore: timeliness, communicationScore: communication,
+    overallScore: overall, feedback: feedback || '', createdAt: new Date().toISOString(),
+  };
+  workerRatings.push(rating);
+
+  // Notify debtor
+  const avgRating = getDebtorAverageRating(app.debtorId);
+  const io = getIO(req);
+  const notif = createNotification(app.debtorId, 'rating_received', `May bagong rating ka: ${overall}/5 ⭐`, `Na-rate ka ng kliyente para sa "${app.taskTitle}". Overall average mo: ${avgRating.average}/5`, '/profile');
+  io.to(`debtor_${app.debtorId}`).emit('notification', notif);
+
+  console.log(`[Rating] ${app.debtorId} rated ${overall}/5 for "${app.taskTitle}"`);
+  return res.status(201).json({ success: true, rating, averageRating: avgRating });
+});
+
+// GET /api/applications/ratings/:debtorId — get all ratings for a debtor
+router.get('/ratings/:debtorId', (req: Request, res: Response) => {
+  const ratings = workerRatings.filter(r => r.debtorId === req.params.debtorId);
+  const avg = getDebtorAverageRating(req.params.debtorId);
+  return res.json({ ratings, average: avg.average, count: avg.count });
 });
 
 // =============================================================================

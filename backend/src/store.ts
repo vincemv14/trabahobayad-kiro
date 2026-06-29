@@ -14,6 +14,7 @@ export interface Debtor {
   withdrawableBalance: number;
   totalGrossEarned: number;
   totalPaidToDebt: number;
+  totalWithdrawn: number;
   splitRatio: number;
   skills: string[];
   customSkills: string[];
@@ -309,4 +310,33 @@ export function createNotification(debtorId: string, type: string, title: string
   const notif: Notification = { id: nextNotifId(), debtorId, type, title, message, isRead: false, actionUrl, createdAt: new Date().toISOString() };
   notifications.push(notif);
   return notif;
+}
+
+// =============================================================================
+// CLIENT RATING SYSTEM
+// =============================================================================
+
+export interface WorkerRating {
+  id: string;
+  debtorId: string;
+  clientId: string;
+  applicationId: string;
+  taskTitle: string;
+  qualityScore: number; // 1-5
+  timelinessScore: number; // 1-5
+  communicationScore: number; // 1-5
+  overallScore: number; // calculated average
+  feedback: string;
+  createdAt: string;
+}
+
+export const workerRatings: WorkerRating[] = [];
+let ratingCounter = 700;
+export function nextRatingId(): string { return `rating-${++ratingCounter}`; }
+
+export function getDebtorAverageRating(debtorId: string): { average: number; count: number } {
+  const ratings = workerRatings.filter(r => r.debtorId === debtorId);
+  if (ratings.length === 0) return { average: 0, count: 0 };
+  const avg = ratings.reduce((sum, r) => sum + r.overallScore, 0) / ratings.length;
+  return { average: Math.round(avg * 10) / 10, count: ratings.length };
 }

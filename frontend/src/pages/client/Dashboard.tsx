@@ -34,10 +34,10 @@ export default function ClientDashboard() {
   }, []);
 
   return (
-    <div className="flex min-h-screen bg-[#F8FAFC] font-inter">
+    <div className="lg:flex min-h-screen bg-[#F8FAFC] font-inter">
       <ClientSidebar />
 
-      <main className="flex-1 p-8">
+      <main className="flex-1 p-4 pt-16 lg:pt-8 lg:p-8 overflow-x-hidden">
         {/* Header */}
         <div className="flex items-center justify-between mb-8">
           <div>
@@ -50,7 +50,7 @@ export default function ClientDashboard() {
         </div>
 
         {/* Stat Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4 mb-6 lg:mb-8">
           <StatCard icon={<Briefcase size={20} />} label="Aktibong Tasks" value="12" color="#1B4F8A" />
           <StatCard icon={<CheckCircle size={20} />} label="Natapos na Tasks" value="47" color="#1D9E75" />
           <StatCard icon={<Wallet size={20} />} label="Kabuuang Pondo" value="₱48,250.00" color="#E8A020" />

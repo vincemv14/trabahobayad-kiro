@@ -1,11 +1,38 @@
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Wallet, PieChart, CheckCircle, ArrowRight, User, Building2, Briefcase } from 'lucide-react';
 
 export default function Landing() {
   const navigate = useNavigate();
+  const [showSplash, setShowSplash] = useState(true);
 
+  // Show splash for 2.5 seconds then transition to main landing
+  useEffect(() => {
+    const timer = setTimeout(() => setShowSplash(false), 2500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // SPLASH SCREEN — Logo + App Name + Tagline only
+  if (showSplash) {
+    return (
+      <div className="min-h-screen bg-[#1B4F8A] font-inter flex flex-col items-center justify-center px-6 animate-[fadeIn_0.5s_ease-out]">
+        <div className="w-20 h-20 bg-white/20 rounded-2xl flex items-center justify-center mb-6 shadow-lg">
+          <Wallet className="w-10 h-10 text-white" />
+        </div>
+        <h1 className="text-3xl font-extrabold text-white tracking-tight mb-2">TrabahoBayad</h1>
+        <p className="text-xl font-bold text-white/90 tracking-wide">Earn. Split. Clear.</p>
+        <div className="mt-8 flex gap-1.5">
+          <div className="w-2 h-2 bg-white/60 rounded-full animate-pulse" />
+          <div className="w-2 h-2 bg-white/40 rounded-full animate-pulse" style={{ animationDelay: '0.2s' }} />
+          <div className="w-2 h-2 bg-white/20 rounded-full animate-pulse" style={{ animationDelay: '0.4s' }} />
+        </div>
+      </div>
+    );
+  }
+
+  // MAIN LANDING PAGE
   return (
-    <div className="min-h-screen bg-[#F8FAFC] font-inter flex flex-col items-center px-6 py-10 overflow-x-hidden">
+    <div className="min-h-screen bg-[#F8FAFC] font-inter flex flex-col items-center px-6 py-10 overflow-x-hidden animate-[fadeIn_0.4s_ease-out]">
       {/* Brand */}
       <div className="flex items-center gap-2.5 mb-8">
         <div className="w-11 h-11 bg-[#1B4F8A] rounded-xl flex items-center justify-center shadow-md">
@@ -16,7 +43,7 @@ export default function Landing() {
 
       {/* Tagline */}
       <h1 className="text-[30px] font-extrabold text-[#1B4F8A] text-center leading-tight mb-3">
-        Kumita. Magbayad.<br />Makalaya.
+        Earn. Split. Clear.
       </h1>
       <p className="text-gray-500 text-center text-sm max-w-[300px] mb-8 leading-relaxed">
         Kumita sa mga gig, awtomatikong magbayad ng utang, at maging malaya sa financial stress.
@@ -24,11 +51,11 @@ export default function Landing() {
 
       {/* 3-Step Flow */}
       <div className="flex items-center gap-3 mb-10">
-        <FlowStep icon={<Wallet size={18} />} label="Kumita" color="bg-[#E8A020]/15 text-[#E8A020]" />
+        <FlowStep icon={<Wallet size={18} />} label="Earn" color="bg-[#E8A020]/15 text-[#E8A020]" />
         <ArrowRight size={14} className="text-gray-300" />
-        <FlowStep icon={<PieChart size={18} />} label="I-split" color="bg-[#1B4F8A]/10 text-[#1B4F8A]" />
+        <FlowStep icon={<PieChart size={18} />} label="Split" color="bg-[#1B4F8A]/10 text-[#1B4F8A]" />
         <ArrowRight size={14} className="text-gray-300" />
-        <FlowStep icon={<CheckCircle size={18} />} label="Makalaya" color="bg-[#1D9E75]/10 text-[#1D9E75]" />
+        <FlowStep icon={<CheckCircle size={18} />} label="Clear" color="bg-[#1D9E75]/10 text-[#1D9E75]" />
       </div>
 
       {/* Role Selector Cards */}

@@ -58,11 +58,26 @@ export default function Submissions() {
     setRejectModal(null); setRejectReason(''); setProcessing(false);
   };
 
+  const [rateApp, setRateApp] = useState<AppEntry | null>(null);
+  const [rateScores, setRateScores] = useState({ quality: 5, timeliness: 5, communication: 5 });
+  const [rateFeedback, setRateFeedback] = useState('');
+
   const handlePayWork = async (app: AppEntry) => {
     setProcessing(true);
     await fetch(`${API_BASE}/api/applications/client/${app.id}/approve`, { method: 'POST' });
     setApps(prev => prev.map(a => a.id === app.id ? { ...a, status: 'completed' } : a));
     setConfirmModal(null); setProcessing(false);
+    // Show rating prompt
+    setRateApp(app);
+  };
+
+  const handleSubmitRating = async () => {
+    if (!rateApp) return;
+    await fetch(`${API_BASE}/api/applications/rate/${rateApp.id}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ qualityScore: rateScores.quality, timelinessScore: rateScores.timeliness, communicationScore: rateScores.communication, feedback: rateFeedback, clientId: 'demo-client' }),
+    });
+    setRateApp(null); setRateFeedback(''); setRateScores({ quality: 5, timeliness: 5, communication: 5 });
   };
 
   const pendingApps = apps.filter(a => a.status === 'pending');
@@ -70,9 +85,9 @@ export default function Submissions() {
   const allOther = apps.filter(a => !['pending', 'submitted'].includes(a.status));
 
   return (
-    <div className="flex min-h-screen bg-[#F8FAFC] font-inter">
+    <div className="lg:flex min-h-screen bg-[#F8FAFC] font-inter">
       <ClientSidebar />
-      <main className="flex-1 p-8">
+      <main className="flex-1 p-4 pt-16 lg:pt-8 lg:p-8 overflow-x-hidden">
         <h1 className="text-xl font-bold text-gray-900 mb-4">Mga Submission at Aplikasyon</h1>
 
         {/* Tabs */}
@@ -183,6 +198,32 @@ export default function Submissions() {
             </div>
           </div></>
         )}
+
+        {/* Rating Modal — appears after payment */}
+        {rateApp && (
+          <>
+            <div className="fixed inset-0 bg-black/40 z-40" onClick={() => setRateApp(null)} />
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl shadow-2xl p-6 max-w-sm w-full">
+                <h3 className="text-base font-bold text-gray-900 mb-1">Rate this Worker</h3>
+                <p className="text-xs text-gray-500 mb-4">How was {rateApp.workerId}'s work on "{rateApp.taskTitle}"?</p>
+
+                <div className="space-y-3 mb-4">
+                  <RatingRow label="Quality of Work" value={rateScores.quality} onChange={v => setRateScores(s => ({ ...s, quality: v }))} />
+                  <RatingRow label="Timeliness" value={rateScores.timeliness} onChange={v => setRateScores(s => ({ ...s, timeliness: v }))} />
+                  <RatingRow label="Communication" value={rateScores.communication} onChange={v => setRateScores(s => ({ ...s, communication: v }))} />
+                </div>
+
+                <textarea value={rateFeedback} onChange={e => setRateFeedback(e.target.value)} rows={2} placeholder="Optional feedback for the worker..." className="w-full px-3 py-2 rounded-xl border border-gray-200 text-xs resize-none mb-4" />
+
+                <div className="flex gap-2">
+                  <button onClick={() => setRateApp(null)} className="flex-1 py-2.5 border border-gray-200 text-gray-600 text-sm rounded-xl">Skip</button>
+                  <button onClick={handleSubmitRating} className="flex-1 py-2.5 bg-[#E8A020] text-white text-sm font-medium rounded-xl">Submit Rating</button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
       </main>
     </div>
   );
@@ -198,4 +239,20 @@ function timeAgo(iso: string) {
 
 function Empty({ msg }: { msg: string }) {
   return <div className="bg-white rounded-2xl border border-gray-200 p-12 flex flex-col items-center text-center"><Inbox size={40} className="text-gray-300 mb-3" /><p className="text-sm text-gray-500">{msg}</p></div>;
+}
+
+
+function RatingRow({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-xs text-gray-700">{label}</span>
+      <div className="flex gap-1">
+        {[1, 2, 3, 4, 5].map(star => (
+          <button key={star} onClick={() => onChange(star)} className={`w-7 h-7 flex items-center justify-center rounded-full text-sm ${star <= value ? 'bg-[#E8A020] text-white' : 'bg-gray-100 text-gray-400'}`}>
+            ★
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }

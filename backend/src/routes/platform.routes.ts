@@ -4,7 +4,7 @@
 
 import { Router, Request, Response } from 'express';
 import type { Server } from 'socket.io';
-import { debtors, gigListings, splitTransactions, applications, clients, nextGigId } from '../store.js';
+import { debtors, gigListings, splitTransactions, applications, clients, nextGigId, ptpRecords } from '../store.js';
 import type { Debtor, GigListing } from '../store.js';
 
 const router = Router();
@@ -30,6 +30,7 @@ router.post('/register', (req: Request, res: Response) => {
     bankName: bankName || '', debtAccountNumber: debtAccountNumber || '',
     monthlyIncome: Number(monthlyIncome) || 0, gcashNumber: gcashNumber || '',
     status: 'registered', holidayActive: false, holidayDays: 0,
+    totalWithdrawn: 0,
     lastActiveAt: new Date().toISOString(), createdAt: new Date().toISOString(),
   };
 
@@ -69,9 +70,32 @@ router.post('/wallet/withdraw', (req: Request, res: Response) => {
   if (Number(amount) < 100) return res.status(400).json({ error: 'Minimum ₱100' });
   if (Number(amount) > debtor.withdrawableBalance) return res.status(400).json({ error: 'Insufficient balance' });
 
+  // Check if active PTP is met — withdrawal locked until PTP commitment is fulfilled
+  const activePtp = ptpRecords.find(p => p.debtorId === debtorId && p.status === 'pending');
+  if (activePtp && activePtp.actualPaid < activePtp.promiseAmount) {
+    const remaining = activePtp.promiseAmount - activePtp.actualPaid;
+    return res.status(403).json({
+      error: 'ptp_not_met',
+      message: `Kumpletuhin muna ang PTP mo (₱${remaining.toLocaleString('en-PH')} pa ang kulang) bago mag-withdraw.`,
+      ptpRemaining: remaining,
+      ptpAmount: activePtp.promiseAmount,
+      ptpPaid: activePtp.actualPaid,
+    });
+  }
+
   debtor.withdrawableBalance -= Number(amount);
+  debtor.totalWithdrawn = (debtor.totalWithdrawn || 0) + Number(amount);
   debtors.set(debtor.id, debtor);
-  return res.json({ success: true, newBalance: debtor.withdrawableBalance });
+
+  // Emit withdrawal event to debtor's room so Dashboard/Profile update in real-time
+  const io = getIO(req);
+  io.to(`debtor_${debtor.id}`).emit('withdrawal_update', {
+    newWithdrawable: debtor.withdrawableBalance,
+    totalWithdrawn: debtor.totalWithdrawn,
+    amountWithdrawn: Number(amount),
+  });
+
+  return res.json({ success: true, newBalance: debtor.withdrawableBalance, totalWithdrawn: debtor.totalWithdrawn });
 });
 
 // =============================================================================
@@ -103,17 +127,36 @@ const CATEGORY_AFFINITY: Record<string, string[]> = {
   'warehouse': ['Delivery', 'Errands'],
 };
 
-function calculateMatchScore(debtor: { skills: string[]; customSkills: string[]; deviceType: string; province: string }, gig: GigListing) {
+function calculateMatchScore(debtor: { skills: string[]; customSkills: string[]; deviceType: string; province: string }, gig: GigListing): { score: number; matchedSkills: string[]; reasoning: string; hidden: boolean } {
   let score = 0;
   const reasons: string[] = [];
   const debtorSkillSet = new Set([...(debtor.skills || []), ...(debtor.customSkills || [])].map(s => s.toLowerCase()));
   const gigSkills = (gig.requiredSkills || []).map(s => s.toLowerCase());
 
+  // LOCATION CHECK — hard filter for physical gigs
+  const PHYSICAL_CATEGORIES = ['Delivery', 'Paglilinis', 'Repair', 'Errands'];
+  const isPhysical = PHYSICAL_CATEGORIES.includes(gig.category);
+
+  if (isPhysical && debtor.province) {
+    // Physical gig: debtor must be in same province/area
+    // If gig has no province set, assume available everywhere
+    const gigProvince = (gig as any).province || '';
+    if (gigProvince && gigProvince.toLowerCase() !== debtor.province.toLowerCase()) {
+      // HARD DISQUALIFY — wrong location for physical gig
+      return { score: 0, matchedSkills: [], reasoning: 'Hindi available sa iyong lokasyon.', hidden: true };
+    }
+    reasons.push('Malapit sa iyong lokasyon');
+    score += 10;
+  } else if (!isPhysical) {
+    // Virtual gig — available everywhere, full location points
+    score += 5;
+    reasons.push('Virtual — pwede kahit saan');
+  }
+
   // SKILL MATCH — up to 60 points
   const matchedSkills = gigSkills.filter(s => debtorSkillSet.has(s));
   const skillMatchRatio = gigSkills.length > 0 ? matchedSkills.length / gigSkills.length : 0.5;
-  const skillPoints = Math.round(skillMatchRatio * 60);
-  score += skillPoints;
+  score += Math.round(skillMatchRatio * 60);
   if (matchedSkills.length > 0) reasons.push(`Tugma ang skill mo: ${matchedSkills.join(', ')}`);
 
   // CATEGORY AFFINITY — up to 20 points
@@ -130,7 +173,6 @@ function calculateMatchScore(debtor: { skills: string[]; customSkills: string[];
   // DEVICE MATCH — up to 15 points
   const deviceLevels: Record<string, number> = { 'basic_android': 1, 'smartphone': 2, 'laptop': 3 };
   const debtorLevel = deviceLevels[debtor.deviceType] || 2;
-  // Determine gig device requirement from tools_needed
   const needsLaptop = (gig.toolsNeeded || []).some(t => t.toLowerCase().includes('laptop') || t.toLowerCase().includes('desktop') || t.toLowerCase().includes('computer'));
   const gigLevel = needsLaptop ? 3 : 2;
   if (debtorLevel >= gigLevel) {
@@ -140,23 +182,14 @@ function calculateMatchScore(debtor: { skills: string[]; customSkills: string[];
     score -= 10;
   }
 
-  // PROVINCE/LOCATION — up to 5 points
-  const physicalCategories = ['Delivery', 'Paglilinis', 'Repair', 'Errands'];
-  if (physicalCategories.includes(gig.category)) {
-    score += 5; // For MVP, assume all locations match
-  } else {
-    score += 5; // Online gigs always get location points
-  }
-
   // Clamp
   score = Math.max(5, Math.min(100, score));
 
-  // Generate Filipino reasoning
   const reasoning = reasons.length > 0
     ? reasons.slice(0, 2).join('. ') + '.'
     : score >= 40 ? 'Pwede mo itong subukan base sa iyong profile.' : 'Hindi gaanong tugma sa current skills mo.';
 
-  return { score, matchedSkills, reasoning };
+  return { score, matchedSkills, reasoning, hidden: false };
 }
 
 router.get('/gigs/feed/:debtorId', (req: Request, res: Response) => {
@@ -168,11 +201,11 @@ router.get('/gigs/feed/:debtorId', (req: Request, res: Response) => {
   const activeGigs = gigListings.filter(g => g.status === 'active');
   if (activeGigs.length === 0) return res.json({ highMatch: [], lowMatch: [] });
 
-  // Score all gigs
+  // Score all gigs — filter out location-disqualified ones
   const scoredGigs = activeGigs.map(gig => {
-    const { score, matchedSkills, reasoning } = calculateMatchScore(debtor, gig);
-    return { ...gig, matchScore: score, matchReasoning: reasoning, matchedSkills };
-  }).sort((a, b) => b.matchScore - a.matchScore);
+    const { score, matchedSkills, reasoning, hidden } = calculateMatchScore(debtor, gig);
+    return { ...gig, matchScore: score, matchReasoning: reasoning, matchedSkills, hidden };
+  }).filter(g => !g.hidden).sort((a, b) => b.matchScore - a.matchScore);
 
   // Split into high and low match
   const highMatch = scoredGigs.filter(g => g.matchScore >= 40);
@@ -184,15 +217,14 @@ router.get('/gigs/feed/:debtorId', (req: Request, res: Response) => {
 
 // Keep old endpoint for backward compat
 router.post('/gigs/match/:debtorId', (req: Request, res: Response) => {
-  // Redirect to the GET endpoint logic
   const { debtorId } = req.params;
   const debtor = debtors.get(debtorId);
   if (!debtor) return res.status(404).json({ error: 'Debtor not found' });
   const activeGigs = gigListings.filter(g => g.status === 'active');
   const matches = activeGigs.map(gig => {
-    const { score, reasoning } = calculateMatchScore(debtor, gig);
-    return { ...gig, matchScore: score, matchReasoning: reasoning };
-  }).sort((a, b) => b.matchScore - a.matchScore);
+    const { score, reasoning, hidden } = calculateMatchScore(debtor, gig);
+    return { ...gig, matchScore: score, matchReasoning: reasoning, hidden };
+  }).filter(g => !g.hidden).sort((a, b) => b.matchScore - a.matchScore);
   return res.json({ matches });
 });
 
